@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ESP32 LED Control</title>
+
+  <!-- Fonts -->
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@300;400;600&family=DM+Mono:wght@300;400&display=swap" rel="stylesheet" />
+
+  <!-- Supabase SDK -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<div class="page">
+
+  <!-- ── Header ── -->
+  <header>
+    <div class="brand"><span>ESP</span>32 · LED<span>ctrl</span></div>
+    <div class="subtitle">Supabase · Real-time Control Panel</div>
+
+    <div class="conn-bar" id="connBadge">
+      <div class="conn-dot"></div>
+      <span id="connText">Connecting…</span>
+    </div>
+  </header>
+
+  <!-- ── LED Cards ── -->
+  <div class="led-grid">
+
+    <!-- Red LED (D4 · GPIO 4) -->
+    <div class="led-card">
+      <div style="text-align:center">
+        <div class="led-label">Red LED</div>
+        <div class="led-pin">Pin D4 · GPIO 4</div>
+      </div>
+
+      <div class="led-bulb red" id="redBulb" onclick="toggleLed('red')">
+        <div class="bulb-inner"></div>
+        <div class="bulb-glare"></div>
+      </div>
+
+      <div class="toggle-wrap">
+        <span class="toggle-label">OFF</span>
+        <label class="toggle">
+          <input type="checkbox" id="redToggle" onchange="onToggleChange('red')" />
+          <div class="toggle-track"></div>
+          <div class="toggle-thumb"></div>
+        </label>
+        <span class="toggle-status">ON</span>
+      </div>
+    </div>
+
+    <!-- Blue LED (Built-in · GPIO 2) -->
+    <div class="led-card">
+      <div style="text-align:center">
+        <div class="led-label">Blue LED</div>
+        <div class="led-pin">Built-in · GPIO 2</div>
+      </div>
+
+      <div class="led-bulb blue" id="blueBulb" onclick="toggleLed('blue')">
+        <div class="bulb-inner"></div>
+        <div class="bulb-glare"></div>
+      </div>
+
+      <div class="toggle-wrap">
+        <span class="toggle-label">OFF</span>
+        <label class="toggle">
+          <input type="checkbox" id="blueToggle" onchange="onToggleChange('blue')" />
+          <div class="toggle-track"></div>
+          <div class="toggle-thumb"></div>
+        </label>
+        <span class="toggle-status">ON</span>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- ── Activity Log ── -->
+  <div class="log-card">
+    <div class="log-header">
+      <h3>⬡ Activity Log</h3>
+      <button class="btn-clear" onclick="clearLog()">Clear</button>
+    </div>
+    <ul class="log-list" id="logList">
+      <li class="log-item">
+        <span class="log-time">--:--:--</span>
+        <span class="log-msg">Initializing…</span>
+      </li>
+    </ul>
+  </div>
+
+  <div class="deco">· · · ESP32 LED Dashboard · · ·</div>
+</div>
+
+<!-- Toast notification -->
+<div id="toast"></div>
+
+<!-- App logic -->
+<script src="app.js"></script>
+
+</body>
+</html>
