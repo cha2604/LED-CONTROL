@@ -1,11 +1,11 @@
 /* ═══════════════════════════════════════════════
-   ESP32 LED Dashboard — JavaScript
+   ESP32 LED Dashboard — JavaScript (FIXED)
    app.js
    ═══════════════════════════════════════════════ */
 
-// ── Supabase Credentials (set these in VS Code) ─
-const SUPABASE_URL = 'https://cjpeiibazqwkxvwbnqoj.supabase.co';   // ← replace
-const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNqcGVpaWJhenF3a3h2d2JucW9qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ1ODA1MTcsImV4cCI6MjA5MDE1NjUxN30.qqRMQWimCdtwOC59NGb0BQuSrnkF_4QZQufua7A8UNg';                 // ← replace
+// ── Supabase Credentials ─────────────────────────
+const SUPABASE_URL = 'https://cjpeiibazqwkxvwbnqoj.supabase.co';
+const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNqcGVpaWJhenF3a3h2d2JucW9qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ1ODA1MTcsImV4cCI6MjA5MDE1NjUxN30.qqRMQWimCdtwOC59NGb0BQuSrnkF_4QZQufua7A8UNg'; // ⚠️ keep your real key
 
 let sb = null;
 let heartbeatInterval = null;
@@ -31,7 +31,7 @@ async function initSupabase() {
 // ── Ensure DB Row ──────────────────────────────
 async function ensureTable() {
   const { error } = await sb.from('led_states').upsert(
-    { id: 1, red: false, blue: false, heartbeat: null },
+    { id: 1, is_on: false, red: false, blue: false },
     { onConflict: 'id', ignoreDuplicates: true }
   );
   if (error) console.warn('Upsert note:', error.message);
@@ -56,13 +56,24 @@ function subscribeRealtime() {
 
 // ── Apply DB State to UI ───────────────────────
 function applyState(data) {
-  setLedUI('red',  data.red);
-  setLedUI('blue', data.blue);
+  const systemOn = data.is_on ?? false;
+
+  const redState  = systemOn ? data.red  : false;
+  const blueState = systemOn ? data.blue : false;
+
+  setLedUI('red', redState);
+  setLedUI('blue', blueState);
+
+  const systemToggle = document.getElementById('systemToggle');
+  if (systemToggle) systemToggle.checked = systemOn;
 }
 
 function setLedUI(color, on) {
   const bulb   = document.getElementById(color + 'Bulb');
   const toggle = document.getElementById(color + 'Toggle');
+
+  if (!bulb || !toggle) return;
+
   toggle.checked = on;
   bulb.classList.toggle('on', on);
 }
@@ -85,6 +96,20 @@ async function pushState(color, value) {
     return;
   }
 
+  // 🔥 Check if system is ON
+  const { data: current } = await sb
+    .from('led_states')
+    .select('is_on')
+    .eq('id', 1)
+    .single();
+
+  if (!current || !current.is_on) {
+    showToast('System is OFF — cannot control LEDs');
+    addLog('Blocked: system is OFF', 'error');
+    setLedUI(color, false);
+    return;
+  }
+
   setLedUI(color, value);
   addLog(`${color.toUpperCase()} LED → ${value ? 'ON' : 'OFF'}`);
 
@@ -98,6 +123,44 @@ async function pushState(color, value) {
     showToast('DB write failed');
   } else {
     showToast(`${color.toUpperCase()} LED ${value ? 'ON' : 'OFF'}`);
+  }
+}
+
+// ── System ON/OFF Toggle ───────────────────────
+async function onSystemToggleChange() {
+  const val = document.getElementById('systemToggle').checked;
+  await pushSystemState(val);
+}
+
+async function pushSystemState(value) {
+  if (!sb) {
+    showToast('Not connected to Supabase');
+    return;
+  }
+
+  // 🔥 KEY FIX: turn OFF also resets LEDs
+  const updateData = value
+    ? { is_on: true }
+    : { is_on: false, red: false, blue: false };
+
+  const { error } = await sb
+    .from('led_states')
+    .update(updateData)
+    .eq('id', 1);
+
+  if (error) {
+    addLog('DB error: ' + error.message, 'error');
+    showToast('DB write failed');
+  } else {
+    addLog(`System → ${value ? 'ON' : 'OFF'}`, value ? 'success' : 'error');
+    showToast(`System ${value ? 'ON' : 'OFF'}`);
+
+    // ✅ instant UI update (prevents delay confusion)
+    applyState({
+      is_on: value,
+      red: false,
+      blue: false
+    });
   }
 }
 
@@ -118,6 +181,8 @@ async function checkHeartbeat() {
 
   const badge = document.getElementById('connBadge');
   const txt   = document.getElementById('connText');
+
+  if (!badge || !txt) return;
 
   if (data && data.heartbeat) {
     const diff = (Date.now() - new Date(data.heartbeat).getTime()) / 1000;
@@ -143,6 +208,8 @@ function addLog(msg, type = '') {
     .join(':');
 
   const list = document.getElementById('logList');
+  if (!list) return;
+
   const li   = document.createElement('li');
   li.className = 'log-item';
   li.innerHTML = `<span class="log-time">${time}</span><span class="log-msg ${type}">${msg}</span>`;
@@ -152,7 +219,9 @@ function addLog(msg, type = '') {
 }
 
 function clearLog() {
-  document.getElementById('logList').innerHTML = '';
+  const list = document.getElementById('logList');
+  if (!list) return;
+  list.innerHTML = '';
   addLog('Log cleared');
 }
 
@@ -161,8 +230,11 @@ let toastTimer;
 
 function showToast(msg) {
   const toast = document.getElementById('toast');
+  if (!toast) return;
+
   toast.textContent = msg;
   toast.classList.add('show');
+
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove('show'), 2400);
 }

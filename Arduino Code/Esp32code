@@ -1,0 +1,188 @@
+#include <WiFi.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+
+// ── CONFIG — edit these ───────────────────────────────────────
+const char* WIFI_SSID     = "RED";
+const char* WIFI_PASSWORD = "December";
+
+const char* SB_URL        = "https://cjpeiibazqwkxvwbnqoj.supabase.co";
+const char* SB_ANON_KEY   = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNqcGVpaWJhenF3a3h2d2JucW9qIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzQ1ODA1MTcsImV4cCI6MjA5MDE1NjUxN30.qqRMQWimCdtwOC59NGb0BQuSrnkF_4QZQufua7A8UNg";
+// ──────────────────────────────────────────────────────────────
+
+// Pin definitions
+#define PIN_RED_LED    4    // D4 → Red LED (external, active HIGH)
+#define PIN_BLUE_LED   2    // Built-in blue LED (active HIGH on most ESP32 boards)
+
+// Polling intervals
+const unsigned long POLL_INTERVAL      = 2000;   // ms — how often to check Supabase
+const unsigned long HEARTBEAT_INTERVAL = 5000;   // ms — how often to send heartbeat
+
+unsigned long lastPoll      = 0;
+unsigned long lastHeartbeat = 0;
+
+bool prevRed  = false;
+bool prevBlue = false;
+
+// ── Setup ─────────────────────────────────────────────────────
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+
+  Serial.println("\n╔══════════════════════════════╗");
+  Serial.println("║   ESP32 LED Dashboard Boot   ║");
+  Serial.println("╚══════════════════════════════╝");
+
+  pinMode(PIN_RED_LED,  OUTPUT);
+  pinMode(PIN_BLUE_LED, OUTPUT);
+
+  // Quick startup blink: red → blue → both off
+  digitalWrite(PIN_RED_LED,  HIGH); delay(300);
+  digitalWrite(PIN_RED_LED,  LOW);
+  digitalWrite(PIN_BLUE_LED, HIGH); delay(300);
+  digitalWrite(PIN_BLUE_LED, LOW);
+
+  connectWiFi();
+  sendHeartbeat();   // first heartbeat immediately after WiFi
+}
+
+// ── Loop ──────────────────────────────────────────────────────
+void loop() {
+  unsigned long now = millis();
+
+  // Reconnect WiFi if dropped
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("[WiFi] Disconnected. Reconnecting…");
+    connectWiFi();
+  }
+
+  // Poll Supabase for LED state changes
+  if (now - lastPoll >= POLL_INTERVAL) {
+    lastPoll = now;
+    pollLedStates();
+  }
+
+  // Send heartbeat to Supabase
+  if (now - lastHeartbeat >= HEARTBEAT_INTERVAL) {
+    lastHeartbeat = now;
+    sendHeartbeat();
+  }
+}
+
+// ── WiFi ──────────────────────────────────────────────────────
+void connectWiFi() {
+  Serial.printf("[WiFi] Connecting to %s", WIFI_SSID);
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+
+  int tries = 0;
+  while (WiFi.status() != WL_CONNECTED && tries < 30) {
+    delay(500);
+    Serial.print(".");
+    tries++;
+  }
+
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.println("\n[WiFi] Connected! IP: " + WiFi.localIP().toString());
+  } else {
+    Serial.println("\n[WiFi] Failed to connect. Will retry in loop.");
+  }
+}
+
+// ── Poll LED states from Supabase ─────────────────────────────
+void pollLedStates() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  HTTPClient http;
+  String endpoint = String(SB_URL) + "/rest/v1/led_states?id=eq.1&select=red,blue";
+
+  http.begin(endpoint);
+  http.addHeader("apikey",        SB_ANON_KEY);
+  http.addHeader("Authorization", String("Bearer ") + SB_ANON_KEY);
+  http.addHeader("Content-Type",  "application/json");
+
+  int code = http.GET();
+
+  if (code == 200) {
+    String body = http.getString();
+    Serial.println("[Poll] Response: " + body);
+
+    // Parse JSON array: [{"red":false,"blue":true}]
+    DynamicJsonDocument doc(256);
+    DeserializationError err = deserializeJson(doc, body);
+
+    if (!err && doc.is<JsonArray>() && doc.size() > 0) {
+      bool newRed  = doc[0]["red"]  | false;
+      bool newBlue = doc[0]["blue"] | false;
+
+      if (newRed != prevRed) {
+        prevRed = newRed;
+        digitalWrite(PIN_RED_LED, newRed ? HIGH : LOW);
+        Serial.printf("[LED] Red  LED → %s\n", newRed ? "ON" : "OFF");
+      }
+
+      if (newBlue != prevBlue) {
+        prevBlue = newBlue;
+        digitalWrite(PIN_BLUE_LED, newBlue ? HIGH : LOW);
+        Serial.printf("[LED] Blue LED → %s\n", newBlue ? "ON" : "OFF");
+      }
+    }
+  } else {
+    Serial.printf("[Poll] HTTP error: %d\n", code);
+  }
+
+  http.end();
+}
+
+// ── Send heartbeat to Supabase ────────────────────────────────
+// Updates the heartbeat column with the current ISO timestamp
+// so the dashboard knows ESP32 is alive.
+void sendHeartbeat() {
+  if (WiFi.status() != WL_CONNECTED) return;
+
+  HTTPClient http;
+  String endpoint = String(SB_URL) + "/rest/v1/led_states?id=eq.1";
+
+  // Use "now()" via Supabase — we just send the string "now"
+  // Supabase TIMESTAMPTZ columns accept ISO strings
+  // We'll use a workaround: send epoch seconds as a string
+  // Actually, simplest: use a raw SQL RPC or just set to NOW() via PATCH
+  // Best approach: PATCH with raw now() function call via rpc or direct PATCH
+
+  // We PATCH with the current Unix time formatted as ISO 8601
+  // ESP32 won't have NTP time set unless we configure it, so let's use NTP:
+  // (If you haven't configured NTP, heartbeat will still update via Supabase's NOW())
+  // We send an empty patch — Supabase will use a trigger or we use an RPC.
+  // Simplest: just PATCH heartbeat to a fixed string and use NOW() server-side via default.
+  // 
+  // ACTUAL APPROACH: PATCH with `{"heartbeat":"now()"}` won't work directly.
+  // Best: call a stored function. OR: Use NTP on ESP32 for real timestamps.
+  // For simplicity, we call a Supabase RPC function "ping_esp32".
+  //
+  // Alternative (no RPC needed): configure NTP below ↓
+
+  configTime(0, 0, "pool.ntp.org", "time.nist.gov");  // set UTC time
+  struct tm timeinfo;
+  char isoTime[30] = "";
+
+  if (getLocalTime(&timeinfo, 3000)) {
+    strftime(isoTime, sizeof(isoTime), "%Y-%m-%dT%H:%M:%SZ", &timeinfo);
+  } else {
+    // Fallback: just write a static string — at least it updates
+    strcpy(isoTime, "1970-01-01T00:00:00Z");
+    Serial.println("[NTP] Time not synced yet");
+  }
+
+  // Build JSON body
+  String body = "{\"heartbeat\":\"" + String(isoTime) + "\"}";
+
+  http.begin(endpoint);
+  http.addHeader("apikey",        SB_ANON_KEY);
+  http.addHeader("Authorization", String("Bearer ") + SB_ANON_KEY);
+  http.addHeader("Content-Type",  "application/json");
+  http.addHeader("Prefer",        "return=minimal");
+
+  int code = http.PATCH(body);
+  Serial.printf("[Heartbeat] Sent %s → HTTP %d\n", isoTime, code);
+  http.end();
+}
